@@ -22,4 +22,118 @@ if (process.argv[1] && /(?:^|[/\\])server\.js$/.test(process.argv[1])) {
     console.log('Game content V2: '+scenarios.length+' situations, '+words.length+' independent words');
   }
 
+  // V1.3: readiness, replay, complete result recap, isolated self-tests.
+  const serverText=fs.readFileSync(server,'utf8');
+  const replaceRequired=(str,from,to)=>{if(!str.includes(from))throw Error('Missing integration: '+from.slice(0,80));return str.replace(from,to)};
+  if(!serverText.includes('function runGameSelfTestsV3(')){
+    let v=serverText;
+    v=replaceRequired(v,"name,bot,hand:[]","name,bot,ready:!!bot,hand:[]");
+    v=replaceRequired(v,"r.round=1;r.turn=0;r.history=[];","r.round=1;r.turn=0;r.history=[];r.resultPlayers=null;r.pending=null;");
+    v=replaceRequired(v,"r.phase='result';r.deadline=0;return","r.phase='result';r.deadline=0;r.resultPlayers=r.players.map((p,i)=>({name:p.name,score:p.score,color:colors[i]}));return");
+    v=replaceRequired(v,"discarded:!!x.discard})),scenario:","discarded:!!x.discard,ready:!!x.ready})),resultPlayers:r.resultPlayers||null,scenario:");
+    v=replaceRequired(v,"case 'start':if(r.phase!=='lobby'||r.host!==token||r.players.length!==r.capacity)throw Error('모든 참가자가 모이면 시작할 수 있어요.');","case 'ready':if(r.phase!=='lobby'||r.practice)throw Error('대기실에서만 준비할 수 있어요.');p.ready=!p.ready;break;case 'start':if(r.phase!=='lobby'||r.host!==token||r.players.length!==r.capacity||!r.players.every(x=>x.ready))throw Error('모든 참가자가 준비 완료해야 시작할 수 있어요.');");
+    v=replaceRequired(v,"else{r.phase='lobby';r.history=[];r.deadline=0;}","else{r.phase='lobby';r.history=[];r.resultPlayers=null;r.deadline=0;r.selectDeadline=0;r.round=1;r.turn=0;r.pending=null;r.locked=false;r.scenario=null;for(const x of r.players){x.ready=false;x.score=0;x.hand=[];x.selected=[];x.draft='';x.discard=null;}}");
+    v=replaceRequired(v,"p.draft=String(a.text||'').slice(0,1000);if(!r.locked&&p.selected.length!==r.round)","p.draft=String(a.text||'').slice(0,1000);if(!r.locked&&Array.isArray(a.cards)){const cards=[...new Set(a.cards)];if(cards.length===r.round&&cards.every(x=>p.hand.includes(x)))p.selected=cards;}if(!r.locked&&p.selected.length!==r.round)");
+    const testCode = `
+function runGameSelfTestsV3(){
+ const assert=(x,m)=>{if(!x)throw Error('V1.3 self-test: '+m)};
+ const reject=(f,m)=>{let ok=false;try{f()}catch{ok=true}assert(ok,m)};
+ const results=[];
+ for(const n of [2,3,4]){
+  let a=action({type:'create',name:'QA host',capacity:n},''),host=a.token,r=shared,ids=[host];
+  for(let i=1;i<n;i++)ids.push(action({type:'join',name:'QA '+i},'').token);
+  reject(()=>action({type:'join',name:'overflow'},''),'capacity');
+  reject(()=>action({type:'start'},host),'not ready');
+  ids.forEach(t=>action({type:'ready'},t));
+  assert(view(r,host).players.every(p=>p.ready),'ready view');
+  reject(()=>action({type:'start'},ids[1]),'host only');
+  action({type:'ready'},ids[1]);reject(()=>action({type:'start'},host),'unready');
+  action({type:'ready'},ids[1]);action({type:'start'},host);
+  assert(r.words.length>=400&&scenarios.length===100,'content');
+  for(let round=1;round<=5;round++){
+   for(let j=0;j<n;j++){
+    const p=active(r),q=next(r);assert(r.phase==='speak'&&r.round===round&&p.hand.length===5,'turn / hand');
+    assert(view(r,p.id).hand.length===5&&!view(r,'bad').hand,'private hand');
+    let cards=p.hand.slice(0,round);action({type:'select',cards},p.id);
+    if(round===1&&j===0){reject(()=>action({type:'submit',text:'',cards},p.id),'invalid manual');r.deadline=0;tick(r);assert(r.pending.invalid,'automatic failure');}
+    else action({type:'submit',text:cards.join(' '),cards},p.id);
+    assert(r.phase==='judge','judge');reject(()=>action({type:'judge',yes:true},p.id),'judge auth');
+    if(round===2&&j===0){r.deadline=0;tick(r)}else action({type:'judge',yes:j!==1},q.id);
+   }
+   if(round<5){assert(r.phase==='discard','discard stage');for(const p of r.players){assert(p.hand.length===6,'refill');action({type:'discard',word:p.hand[0]},p.id)}assert(r.players.every(p=>p.hand.length===5),'discard count')}
+  }
+  assert(r.phase==='result'&&r.history.length===n*5&&r.resultPlayers.length===n,'result transcript');
+  assert(r.resultPlayers.reduce((a,p)=>a+p.score,0)===r.history.filter(m=>m.verdict==='실패').length,'score agrees');
+  const members=r.players.map(p=>p.id).sort().join(',');
+  action({type:'again'},host);assert(r.phase==='lobby'&&r.players.map(p=>p.id).sort().join(',')===members&&r.players.every(p=>!p.ready),'same room rematch');
+  action({type:'close'},host);assert(!shared,'close');results.push(n+'P five rounds ready/replay/score/timeouts');
+ }
+ const t=action({type:'practice',name:'QA solo'},'').token,r=privateRooms.get(t);
+ let limit=0;
+ while(r.phase!=='result'&&limit++<80){
+  if(r.phase==='speak'){const p=active(r);if(p.bot){r.botAt=0;tick(r)}else{const cards=p.hand.slice(0,r.round);action({type:'submit',cards,text:cards.join(' ')},t)}}
+  else if(r.phase==='judge'){if(next(r).bot){r.botAt=0;tick(r)}else action({type:'judge',yes:true},t)}
+  else if(r.phase==='discard'){if(!r.players.find(p=>p.id===t).discard)action({type:'discard',word:r.players.find(p=>p.id===t).hand[0]},t);r.botAt=0;tick(r)}
+ }
+ assert(r.phase==='result'&&r.history.length===10,'solo result');
+ action({type:'again'},t);assert(r.phase==='speak'&&r.round===1,'solo replay');action({type:'leave'},t);assert(!privateRooms.has(t),'solo cleanup');
+ console.log('V1.3 SELFTEST PASS: '+results.join('; ')+'; solo 5 rounds / replay');
+}
+runGameSelfTestsV3();
+`;
+    v=replaceRequired(v,'http.createServer(async(req,res)=>',testCode+'\nhttp.createServer(async(req,res)=>');
+    fs.writeFileSync(server,v);
+  }
+  let page=fs.readFileSync(file,'utf8');
+  if(!page.includes('function renderRoomSummaryV3(')){
+    const css = '.lobby.summary{min-height:0;overflow-y:auto;justify-content:flex-start;padding-bottom:calc(20px + env(safe-area-inset-bottom));}.lobby.summary .notice{text-align:center}.result-person{background:white;border:1px solid var(--line);border-radius:12px;padding:12px}.result-person h3{margin:0 0 7px;font-size:16px}.result-person p{margin:0;line-height:1.7;color:#51657a;font-size:13px}.result-row{border-bottom:1px solid var(--line);padding:11px 3px;overflow-wrap:anywhere}.result-row p{white-space:pre-wrap;margin:7px 0;line-height:1.6}.result-row small{color:#617188}.ready-yes{color:#21836b!important;font-weight:750}.ready-no{color:#8492a4!important}.summary .wide{flex-shrink:0}.report-image{display:block;max-width:100%;height:auto;margin:12px auto;border-radius:8px;border:1px solid var(--line)}.report-download{display:flex;align-items:center;justify-content:center;color:white;text-decoration:none;border-radius:10px;padding:13px;background:var(--blue);font-weight:700;margin:10px 0}.result-actions{display:grid;gap:8px}';
+    page=replaceRequired(page,'</style>',css+'\n</style>');
+    page=replaceRequired(page,"s.players?.map(p=>p.discarded).join(',')","s.players?.map(p=>[p.discarded,p.ready,p.name].join(':')).join(',')");
+    page=replaceRequired(page,"await api('submit',{text:localDraft})","await api('submit',{text:localDraft,cards:localSelected})");
+    page=replaceRequired(page,"if(d==='close-modal'){closeModal();return}","if(d==='close-modal'){closeModal();return}if(d==='export-result'){showResultImageV3();return}if(d==='share-result'){shareResultV3();return}");
+    const a=page.indexOf("if(s.phase==='lobby'||s.phase==='result'){"),b=page.indexOf('const mine=s.turn===s.me',a);
+    if(a<0||b<0)throw Error('Room renderer unavailable');
+    page=page.slice(0,a)+"if(s.phase==='lobby'||s.phase==='result'){renderRoomSummaryV3(s);return}"+page.slice(b);
+    const browserCode = `
+let resultBlobV3=null,resultUrlV3=null;
+function statsV3(s){
+ const players=(s.resultPlayers||s.players).map(p=>{const ms=s.history.filter(m=>m.name===p.name),accepted=ms.filter(m=>m.verdict==='납득').length;return {...p,total:ms.length,accepted,failed:ms.length-accepted,cards:ms.reduce((a,m)=>a+m.cards.length,0),chars:ms.reduce((a,m)=>a+m.text.length,0)}});
+ players.sort((a,b)=>a.score-b.score);const best=players[0]?.score||0,worst=players.at(-1)?.score||0;
+ return players.map(p=>({...p,rank:1+players.filter(x=>x.score<p.score).length,best:p.score===best,worst:p.score===worst,rate:p.total?Math.round(p.accepted*100/p.total):0}));
+}
+function renderRoomSummaryV3(s){
+ const result=s.phase==='result',top='<div class="top"><button data-do="leave">나가기</button><b>'+(result?'게임 결과':'대기실')+'</b><button data-do="help">방법</button><span></span></div>';
+ if(!result){
+  const me=s.players[s.me],ready=s.players.length===s.capacity&&s.players.every(p=>p.ready);
+  app.innerHTML=top+'<section class="lobby summary"><h2>사총사 대기실</h2><div class="notice">'+s.players.length+' / '+s.capacity+'명 참여 · '+s.players.filter(p=>p.ready).length+'명 준비 완료</div>'+s.players.map((p,i)=>'<div class="person"><span class="avatar" style="background:'+p.color+'">'+esc(p.name[0])+'</span><span class="name">'+esc(p.name)+(i===s.me?' (나)':'')+'</span><span class="score '+(p.ready?'ready-yes':'ready-no')+'">'+(p.ready?'✓ 준비 완료':'준비 중')+'</span></div>').join('')+'<button class="wide '+(me?.ready?'outline':'blue')+'" data-do="ready">'+(me?.ready?'준비 취소':'준비 완료')+'</button>'+(s.host?'<button class="wide blue" data-do="start" '+(ready?'':'disabled')+'>게임 시작</button><button class="wide" data-do="close">방 종료</button>':'<div class="notice">모두 준비하면 방장이 게임을 시작해요.</div>')+'</section>';return;
+ }
+ const stats=statsV3(s),ties=stats.every(p=>p.score===stats[0]?.score),winners=stats.filter(p=>p.best).map(p=>p.name).join(', ');
+ const rows=s.history.map((m,i)=>'<div class="result-row">'+(i===0||s.history[i-1].round!==m.round?'<div class="round">ROUND '+String(m.round).padStart(2,'0')+'</div>':'')+'<b>'+esc(m.name)+'</b> <small>'+esc(m.verdict||'')+'</small><p>'+esc(m.text)+'</p><div class="tags">'+m.cards.map(w=>'<span class="tag">'+esc(w)+'</span>').join('')+'</div><small>판정: '+esc(m.judge)+'</small></div>').join('');
+ app.innerHTML=top+'<section class="lobby summary"><h2>게임 종료!</h2><div class="scenario"><span class="tag">상황</span>'+esc(s.scenario)+'</div><div class="notice"><b>'+(ties?'전원 동점!':'최고의 대화왕 · '+esc(winners))+'</b><br>총 '+s.history.length+'회 발언 · 5라운드</div>'+stats.map(p=>'<div class="result-person"><h3>'+p.rank+'위　'+esc(p.name)+(ties?' · 공동 순위':p.best?' · 대화왕':p.worst?' · 패배':'')+'</h3><p>실패 '+p.score+'점 · 납득률 '+p.rate+'%<br>납득 '+p.accepted+'회 · 발언 '+p.total+'회 · 사용 카드 '+p.cards+'장 · '+p.chars+'글자</p></div>').join('')+'<div class="result-actions"><button class="wide blue" data-do="export-result">결과 및 전체 대화 이미지 저장</button>'+(s.host?'<button class="wide" data-do="again">'+(s.practice?'다시 연습하기':'같은 방에서 다시 하기')+'</button><button class="wide" data-do="close">방 종료</button>':'<div class="notice">방장이 다시 하기를 누르면 같은 대기실로 돌아가요.</div>')+'</div><h2>전체 대화 기록</h2>'+rows+'</section>';
+}
+function showResultImageV3(){
+ if(state.phase!=='result')return;const s=state,stats=statsV3(s),ties=stats.every(p=>p.score===stats[0]?.score);
+ const c=document.createElement('canvas'),ctx=c.getContext('2d'),W=850,pad=42,lines=[];let y=45;
+ const font=(size,bold)=> (bold?'700 ':'500 ')+size+'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+ function line(text,size=24,bold=false,color='#243650',indent=0){
+   ctx.font=font(size,bold);const width=W-2*pad-indent;let row='';
+   const push=()=>{lines.push({text:row,x:pad+indent,y,size,bold,color});y+=Math.ceil(size*1.5);row=''};
+   for(const ch of String(text)){if(ch==='\n'){push();continue}if(row&&ctx.measureText(row+ch).width>width)push();row+=ch}push();
+ }
+ function gap(n=14){y+=n}
+ line('너 지금 무슨말을 하는거야?',36,true,'#3867d9');line('사총사 · 게임 결과',28,true);gap();line('상황  '+s.scenario,25,true,'#26766a');gap();
+ line(ties?'전원 동점':'대화왕  '+stats.filter(p=>p.best).map(p=>p.name).join(', '),27,true);line('5라운드 · 전체 발언 '+s.history.length+'회');gap();
+ for(const p of stats){line(p.rank+'위  '+p.name+(ties?' · 공동 순위':p.best?' · 대화왕':p.worst?' · 패배':''),27,true);line('실패 '+p.score+'점 · 납득률 '+p.rate+'% · 납득 '+p.accepted+'회',23);line('발언 '+p.total+'회 · 사용 카드 '+p.cards+'장 · '+p.chars+'글자',23);gap(12)}
+ gap(10);line('전체 대화 기록',32,true,'#3867d9');gap();
+ let round=0;for(const m of s.history){if(round!==m.round){round=m.round;line('ROUND '+String(round).padStart(2,'0'),25,true,'#3867d9');gap(6)}line(m.name+'  ·  '+m.verdict,25,true,m.verdict==='실패'?'#a13a43':'#26766a');line(m.text,24,false,'#243650',12);line('카드: '+m.cards.join(' · '),21,false,'#51657a',12);line('판정: '+m.judge,21,false,'#51657a',12);gap(14)}
+ line('사총사 에디션',20,false,'#73849a');const H=y+35,scale=Math.min(1,15000/H,Math.sqrt(12000000/(W*H)));
+ c.width=Math.floor(W*scale);c.height=Math.floor(H*scale);ctx.scale(scale,scale);ctx.fillStyle='#f1f8fc';ctx.fillRect(0,0,W,H);ctx.fillStyle='#ffffff';ctx.fillRect(18,18,W-36,H-36);ctx.textBaseline='top';for(const l of lines){ctx.font=font(l.size,l.bold);ctx.fillStyle=l.color;ctx.fillText(l.text,l.x,l.y)}
+ c.toBlob(blob=>{if(!blob){toast('이미지를 만들 수 없어요.');return}if(resultUrlV3)URL.revokeObjectURL(resultUrlV3);resultBlobV3=blob;resultUrlV3=URL.createObjectURL(blob);modal='result-image';modalRoot.innerHTML='<div class="overlay"><section class="modal" role="dialog" aria-modal="true"><header><h2>결과 이미지</h2><button data-do="close-modal">닫기</button></header><a class="report-download" download="사총사-게임결과.png" href="'+resultUrlV3+'">PNG 이미지 다운로드</a><button class="wide" data-do="share-result">공유 또는 사진에 저장</button><p>다운로드가 안 되면 아래 이미지를 길게 눌러 저장하세요.</p><img class="report-image" alt="전체 게임 결과 및 대화 기록" src="'+resultUrlV3+'"></section></div>'},'image/png');
+}
+function shareResultV3(){if(!resultBlobV3)return;const f=new File([resultBlobV3],'사총사-게임결과.png',{type:'image/png'});if(navigator.canShare?.({files:[f]}))navigator.share({files:[f],title:'사총사 게임 결과'}).catch(()=>{});else toast('이미지를 다운로드하거나 길게 눌러 저장하세요.')}
+`;
+    page=replaceRequired(page,"document.addEventListener('click',handle);",browserCode+'\ndocument.addEventListener(\'click\',handle);');
+    fs.writeFileSync(file,page);
+  }
+
 }
