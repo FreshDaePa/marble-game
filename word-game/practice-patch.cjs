@@ -34,7 +34,7 @@ if (process.argv[1] && /(?:^|[/\\])server\.js$/.test(process.argv[1])) {
     v=replaceRequired(v,"case 'start':if(r.phase!=='lobby'||r.host!==token||r.players.length!==r.capacity)throw Error('모든 참가자가 모이면 시작할 수 있어요.');","case 'ready':if(r.phase!=='lobby'||r.practice)throw Error('대기실에서만 준비할 수 있어요.');p.ready=!p.ready;break;case 'start':if(r.phase!=='lobby'||r.host!==token||r.players.length!==r.capacity||!r.players.every(x=>x.ready))throw Error('모든 참가자가 준비 완료해야 시작할 수 있어요.');");
     v=replaceRequired(v,"else{r.phase='lobby';r.history=[];r.deadline=0;}","else{r.phase='lobby';r.history=[];r.resultPlayers=null;r.deadline=0;r.selectDeadline=0;r.round=1;r.turn=0;r.pending=null;r.locked=false;r.scenario=null;for(const x of r.players){x.ready=false;x.score=0;x.hand=[];x.selected=[];x.draft='';x.discard=null;}}");
     v=replaceRequired(v,"p.draft=String(a.text||'').slice(0,1000);if(!r.locked&&p.selected.length!==r.round)","p.draft=String(a.text||'').slice(0,1000);if(!r.locked&&Array.isArray(a.cards)){const cards=[...new Set(a.cards)];if(cards.length===r.round&&cards.every(x=>p.hand.includes(x)))p.selected=cards;}if(!r.locked&&p.selected.length!==r.round)");
-    const testCode = `
+    const testCode = String.raw`
 function runGameSelfTestsV3(){
  const assert=(x,m)=>{if(!x)throw Error('V1.3 self-test: '+m)};
  const reject=(f,m)=>{let ok=false;try{f()}catch{ok=true}assert(ok,m)};
@@ -94,7 +94,7 @@ runGameSelfTestsV3();
     const a=page.indexOf("if(s.phase==='lobby'||s.phase==='result'){"),b=page.indexOf('const mine=s.turn===s.me',a);
     if(a<0||b<0)throw Error('Room renderer unavailable');
     page=page.slice(0,a)+"if(s.phase==='lobby'||s.phase==='result'){renderRoomSummaryV3(s);return}"+page.slice(b);
-    const browserCode = `
+    const browserCode = String.raw`
 let resultBlobV3=null,resultUrlV3=null;
 function statsV3(s){
  const players=(s.resultPlayers||s.players).map(p=>{const ms=s.history.filter(m=>m.name===p.name),accepted=ms.filter(m=>m.verdict==='납득').length;return {...p,total:ms.length,accepted,failed:ms.length-accepted,cards:ms.reduce((a,m)=>a+m.cards.length,0),chars:ms.reduce((a,m)=>a+m.text.length,0)}});
@@ -133,7 +133,7 @@ function showResultImageV3(){
 function shareResultV3(){if(!resultBlobV3)return;const f=new File([resultBlobV3],'사총사-게임결과.png',{type:'image/png'});if(navigator.canShare?.({files:[f]}))navigator.share({files:[f],title:'사총사 게임 결과'}).catch(()=>{});else toast('이미지를 다운로드하거나 길게 눌러 저장하세요.')}
 `;
     page=replaceRequired(page,"document.addEventListener('click',handle);",browserCode+'\ndocument.addEventListener(\'click\',handle);');
-    fs.writeFileSync(file,page);
+    const script=page.match(/<script>([\s\S]*?)<\/script>/)[1];new (require('node:vm').Script)(script,{filename:'index.html'});fs.writeFileSync(file,page);
   }
 
 }
