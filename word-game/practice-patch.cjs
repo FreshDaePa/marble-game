@@ -155,4 +155,86 @@ function shareResultV3(){if(!resultBlobV3)return;const f=new File([resultBlobV3]
     console.log('V1.4 send UX and serialized requests installed');
   }
 
+  // V1.5: humans judge natural card usage; conversation-style verdict bubbles.
+  let v5=fs.readFileSync(server,'utf8');
+  if(!v5.includes('V1.5 HUMAN JUDGMENT')){
+    v5=replaceRequired(v5,"p.selected.length===r.round&&p.selected.every(w=>text.includes(w))","p.selected.length===r.round");
+    v5=replaceRequired(v5,"if(!p.draft.trim()||!p.selected.every(w=>p.draft.includes(w)))throw Error('선택한 카드를 모두 대사에 넣어주세요.');","if(!p.draft.trim())throw Error('대사를 입력해주세요.');");
+    v5=replaceRequired(v5,"if(!valid&&!force)throw Error('선택한 카드를 모두 대사에 넣어주세요.');","if(!valid&&!force)throw Error('카드를 선택하고 대사를 입력해주세요.');");
+    v5=replaceRequired(v5,"judge:next(r).name,invalid:!valid","judge:next(r).name,judgePlayer:(r.turn+1)%r.players.length,speakerColor:colors[r.turn],judgeColor:colors[(r.turn+1)%r.players.length],invalid:!valid,rejected:false");
+    v5=replaceRequired(v5,"const msg=r.pending;msg.verdict=","const msg=r.pending;msg.rejected=!yes;msg.verdict=");
+    v5=replaceRequired(v5,"else action({type:'submit',text:cards.join(' '),cards},p.id);","else {const text='자연스럽게 활용했어. 걸어서 왔는데?';action({type:'submit',text,cards},p.id);assert(!r.pending.invalid&&r.pending.text===text,'free inflection / no literal match');}");
+    v5=replaceRequired(v5,"else action({type:'judge',yes:j!==1},q.id);","else {const m=r.pending;action({type:'judge',yes:j!==1},q.id);assert(m.rejected===(j===1),'judge reaction persisted');}");
+    v5=replaceRequired(v5,"action({type:'submit',cards,text:cards.join(' ')},t)","action({type:'submit',cards,text:'걸어서 왔어. 내가 설명해 볼게.'},t)");
+    const extraWords=["걷다","뛰다","헤어지다","공모하다","도망치다","숨기다","사라지다","숨다","잡다","놓치다","찾다","잃어버리다","줍다","버리다","먹다","마시다","잠들다","깨어나다","웃다","울다","춤추다","노래하다","놀다","만나기","기다리다","약속하다","취소하다","빌리다","갚다","사다","팔다","훔치다","돌려주다","사과하다","고백하다","거절하다","수락하다","도와주다","의심하다","믿다","속이다","착각하다","잊다","기억하다","말하다","듣다","보다","읽다","쓰다","그리다","만들다","부수다","고치다","열다","닫다","잠그다","풀다","던지다","받다","밀다","당기다","넘어지다","미끄러지다","달리다","날다","수영하다","올라가다","내려가다","찍다","지우다","보내다","받기","전화하다","연락하다","출발하다","도착하다","돌아오다","여행하다","이사하다","청소하다","요리하다","주문하다","배달하다","계산하다","축하하다","변명하다","화해하다","초대하다","부탁하다","결혼하다","이별하다","위장하다","발견하다","신고하다","구조하다","도전하다","포기하다","바꾸다","바뀌다","뒤집다","나타나다","변신하다","예언하다","상상하다","놀라다","당황하다","긴장하다","고민하다","망설이다","착각","목격자","숨겨진","자식","도주","당일","몰래카메라","가짜","이름","첫사랑","비밀","약속","금지구역","유통기한","마지막","기회","잘못","배달된","편지"];
+    v5=replaceRequired(v5,"; scenarios.splice(0,scenarios.length,","; INDEPENDENT_WORDS_V2.push(..."+JSON.stringify(extraWords)+".filter(x=>!INDEPENDENT_WORDS_V2.includes(x))); scenarios.splice(0,scenarios.length,");
+    v5=replaceRequired(v5,"console.log('V1.3 SELFTEST PASS:","console.log('V1.5 HUMAN JUDGMENT SELFTEST PASS:");
+    fs.writeFileSync(server,v5);
+  }
+  page=fs.readFileSync(file,'utf8');
+  if(!page.includes('function conversationMessageV5(')){
+    page=replaceRequired(page,"const missing=localSelected.filter(w=>!String(text).includes(w));return missing.length?'대사에 넣을 카드: '+missing.join(' · '):'';","return '';");
+    page=replaceRequired(page,"'선택한 카드를 모두 사용했어요. 발언을 전송할 수 있어요.'","''");
+    page=replaceRequired(page,"style=\"font-size:12px;color:#536985;min-height:17px;margin:2px 0 4px;line-height:1.4;overflow-wrap:anywhere\"","class=\"send-feedback\"");
+    page=replaceRequired(page,"if(b){b.disabled=false;const hint=","if(b){b.disabled=localSelected.length!==state.round||!localDraft.trim();const hint=");
+    page=replaceRequired(page,"<span id=\"selectclock\"></span>","<span id=\"selectclock\" class=\"selection-clock\"></span>");
+    page=replaceRequired(page,"<button data-do=\"help\">방법</button><span id=\"clock\"","<button data-do=\"help\">'+(s.practice?'방법':'방 정보')+'</button><span id=\"clock\"");
+    page=replaceRequired(page,"(s.practice?'연습 종료':'나가기')","(s.practice?'연습 종료':'방 나가기')");
+    page=replaceRequired(page,"(s.practice?'튜토리얼 · ':'라운드 · ')+s.round+'/5","(s.practice?'튜토리얼 · ':'')+String(s.round).padStart(2,'0')+' / 05");
+    page=replaceRequired(page,"<div class=\"tip\"><b>'+(s.practice?'연습 ':'라운드 ')+s.round+' / 5</b> '+esc(tip)+'</div><div class=\"scenario\"><span class=\"tag\">상황</span>","'+(s.practice?'<div class=\"tip\"><b>연습 '+s.round+' / 5</b> '+esc(tip)+'</div>':'')+'<div class=\"scenario\"><span class=\"tag\">환경</span>");
+    page=replaceRequired(page,"<div class=\"players\">'+s.players.map","<div class=\"players\" style=\"--seats:'+s.players.length+'\">'+s.players.map");
+    const cssV5 = '.players{grid-template-columns:repeat(var(--seats,2),minmax(0,1fr));gap:5px}.players .person{gap:4px;padding:6px 5px}.players .avatar{width:24px;height:24px}.players .name{font-size:clamp(10px,2.9vw,13px)}.scenario{margin-bottom:7px;min-height:48px}.chat{padding:0 0 8px}.round{font-size:12px;letter-spacing:2.5px;margin:12px 0}.message{gap:7px;margin:12px 0 16px}.message .avatar{width:30px;height:30px;font-size:13px}.message b{font-size:14px}.message-body{max-width:83%;gap:4px}.bubble,.mine .bubble{background:var(--bubble,#dceafb);padding:10px 12px;border-radius:12px;font-size:15px;line-height:1.45}.reaction .bubble,.reaction.mine .bubble{background:#efb6b5;color:#523e46}.message .tag{padding:4px 7px;font-size:11px}.mine .tags{justify-content:flex-end}.panel{padding:10px;gap:10px}.panel h3{font-size:14px;margin:1px 0 5px}.selection-clock{display:none}.send-feedback:empty{display:none}.send-feedback{font-size:11px;color:#536985;line-height:1.4;overflow-wrap:anywhere}.result-row{border-bottom:none;padding:0}.result-row .message{margin:10px 0}.result-row .round{margin:16px 0}.summary .result-row .message-body{max-width:84%}.summary .result-row .message{width:100%}';
+    page=replaceRequired(page,'</style>',cssV5+'\n</style>');
+    const begin=page.indexOf("let p=s.players[m.player];chat+="),end=page.indexOf("if(!chat)chat=",begin);
+    if(begin<0||end<0)throw Error('Chat integration missing');
+    page=page.slice(0,begin)+"chat+=conversationMessageV5(s,m)}"+page.slice(end);
+    const helperV5 = String.raw`
+const REJECT_V5='너 지금 무슨말을 하는거야?';
+function conversationMessageV5(s,m){
+ const p=s.players[m.player],j=m.judgePlayer??((m.player+1)%s.players.length);
+ const color=m.speakerColor||p?.color||'#dceafb',jc=m.judgeColor||s.players[j]?.color||'#dceafb';
+ function bubble(name,seat,bg,body,tags,reaction=false){
+  return '<div class="message '+(seat===s.me?'mine ':'')+(reaction?'reaction':'')+'"><span class="avatar" style="background:'+esc(bg)+'">'+esc(String(name||'?')[0])+'</span><div class="message-body"><b>'+esc(name)+'</b><div class="bubble" style="--bubble:'+esc(bg)+'">'+esc(body)+'</div>'+(tags.length?'<div class="tags">'+tags.map(w=>'<span class="tag">'+esc(w)+'</span>').join('')+'</div>':'')+'</div></div>';
+ }
+ return bubble(m.name,m.player,color,m.text,m.cards||[])+(m.rejected?bubble(m.judge,j,jc,REJECT_V5,[],true):'');
+}
+`;
+    page=replaceRequired(page,"let resultBlobV3=null",helperV5+"\nlet resultBlobV3=null");
+    const start=page.indexOf("const rows=s.history.map((m,i)=>"),finish=page.indexOf(" app.innerHTML=top+",start);
+    if(start<0||finish<0)throw Error('Result chat integration missing');
+    page=page.slice(0,start)+"const rows=s.history.map((m,i)=>'<div class=\"result-row\">'+(i===0||s.history[i-1].round!==m.round?'<div class=\"round\">ROUND '+String(m.round).padStart(2,'0')+'</div>':'')+conversationMessageV5(s,m)+'</div>').join('');\n"+page.slice(finish);
+    // Export the actual conversation bubbles rather than a textual failure label.
+    const canvasStart=page.indexOf(" let round=0;for(const m of s.history)"),canvasEnd=page.indexOf(" line('사총사 에디션'",canvasStart);
+    if(canvasStart<0||canvasEnd<0)throw Error('Report chat integration missing');
+    const canvasChat=String.raw`
+ function chatBubble(name,body,seat,bg,tags,reaction=false){
+  const mine=seat===s.me, max=600;ctx.font=font(24,false);
+  const parts=[];let row='';for(const ch of String(body)){if(ch==='\n'){parts.push(row);row='';continue}if(row&&ctx.measureText(row+ch).width>max){parts.push(row);row=''}row+=ch}parts.push(row);
+  const bw=Math.max(110,Math.min(max+36,Math.max(...parts.map(t=>ctx.measureText(t).width))+36)),x=mine?W-pad-48-bw:pad+48;
+  const nameX=mine?W-pad-48:pad+48, avatarX=mine?W-pad-20:pad+20;
+  lines.push({avatar:true,x:avatarX,y:y+16,text:String(name||'?')[0],color:bg});
+  lines.push({text:name,x:nameX,y,size:24,bold:true,color:'#243650',align:mine?'right':'left'});
+  y+=36;lines.push({rect:true,x,y,w:bw,h:parts.length*36+20,color:reaction?'#efb6b5':bg});
+  parts.forEach((text,i)=>lines.push({text,x:x+18,y:y+10+i*36,size:24,bold:false,color:'#243650'}));
+  y+=parts.length*36+25;
+  if(tags.length){const old=y;const text=tags.join(' · ');ctx.font=font(21,false);const chunks=[];let a='';for(const w of tags){if(a&&ctx.measureText(a+' · '+w).width>max){chunks.push(a);a=''}a+=(a?' · ':'')+w}if(a)chunks.push(a);for(const t of chunks){lines.push({text:t,x:nameX,y,size:21,bold:false,color:'#345b91',align:mine?'right':'left'});y+=32}if(old===y)y+=12}
+  gap(20);
+ }
+ let round=0;for(const m of s.history){if(round!==m.round){round=m.round;gap(8);lines.push({text:'ROUND '+String(round).padStart(2,'0'),x:W/2,y,size:25,bold:true,color:'#897f6b',align:'center'});y+=45}const j=m.judgePlayer??((m.player+1)%s.players.length);chatBubble(m.name,m.text,m.player,m.speakerColor||s.players[m.player]?.color||'#dceafb',m.cards||[]);if(m.rejected)chatBubble(m.judge,REJECT_V5,j,m.judgeColor||s.players[j]?.color||'#dceafb',[],true)}
+`;
+    page=page.slice(0,canvasStart)+canvasChat+page.slice(canvasEnd);
+    page=replaceRequired(page,"for(const l of lines){ctx.font=font(l.size,l.bold);ctx.fillStyle=l.color;ctx.fillText(l.text,l.x,l.y)}","for(const l of lines){if(l.rect){ctx.fillStyle=l.color;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(l.x,l.y,l.w,l.h,16);else ctx.rect(l.x,l.y,l.w,l.h);ctx.fill();continue}if(l.avatar){ctx.fillStyle=l.color;ctx.beginPath();ctx.arc(l.x,l.y,19,0,Math.PI*2);ctx.fill();ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#243650';ctx.font=font(20,true);ctx.fillText(l.text,l.x,l.y);ctx.textBaseline='top';continue}ctx.textAlign=l.align||'left';ctx.font=font(l.size,l.bold);ctx.fillStyle=l.color;ctx.fillText(l.text,l.x,l.y)}");
+    // Verify the user-facing submit validation in isolation, then compile all client JS.
+    const script=page.match(/<script>([\s\S]*?)<\/script>/)[1];const vm=require('node:vm');new vm.Script(script,{filename:'index.html'});
+    const sendFn=script.match(/function sendFeedbackV4\(text\)\{[^\n]*\}/)[0];
+    const ctx=vm.createContext({localSelected:['걷다'],state:{round:1}});
+    if(vm.runInContext(sendFn+";sendFeedbackV4('걸어서 왔어.')",ctx)!=='')throw Error('V1.5 inflected client submission failed');
+    if(!vm.runInContext("sendFeedbackV4(' ')",ctx))throw Error('V1.5 blank check failed');
+    const chatFn=script.slice(script.indexOf('const REJECT_V5='),script.indexOf('let resultBlobV3='));
+    const chatContext=vm.createContext({esc:v=>String(v??''),s:{me:1,players:[{color:'#d5f2eb'},{color:'#dceafb'}]},m:{name:'A',player:0,judge:'B',judgePlayer:1,text:'걸어서 왔어',cards:['걷다'],rejected:true}});
+    const testChat=vm.runInContext(chatFn+";conversationMessageV5(s,m)",chatContext);
+    if(!testChat.includes('너 지금 무슨말을 하는거야?')||!testChat.includes('reaction')||testChat.includes('실패'))throw Error('V1.5 judge bubble test failed');
+    fs.writeFileSync(file,page);console.log('V1.5 UI SELFTEST PASS: inflected text, blank check, reject chat bubble, client syntax');
+  }
+
 }
