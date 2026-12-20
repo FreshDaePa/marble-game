@@ -288,7 +288,7 @@ function judge(r,yes,seat,auto=false){
     assert(p.score-before===Number(!message.invalid&&message.rejected),'at most one failure per utterance');`;
     v7=v7.slice(0,testStart)+votesTest+v7.slice(testEnd);
     v7=replaceRequired(v7,"else action({type:'judge',yes:true},t)","else action({type:'judge',yes:true,round:r.round,turn:r.turn},t)");
-    v7=replaceRequired(v7,"V1.5 HUMAN JUDGMENT SELFTEST PASS:","V1.7 ALL-PARTICIPANT VOTING SELFTEST PASS:");
+    v7=replaceRequired(v7,"V1.5 HUMAN JUDGMENT SELFTEST PASS:","V1.5 HUMAN JUDGMENT / V1.7 ALL-PARTICIPANT VOTING SELFTEST PASS:");
     fs.writeFileSync(server,v7);
   }
   page=fs.readFileSync(file,'utf8');
