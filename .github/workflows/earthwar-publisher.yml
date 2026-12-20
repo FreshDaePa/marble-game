@@ -24,7 +24,7 @@ concurrency:
 jobs:
   run:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || vars.EW_AUTO_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
