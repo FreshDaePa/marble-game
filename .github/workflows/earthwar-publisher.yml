@@ -1,5 +1,8 @@
 name: EARTH WAR Auto Publisher
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/earthwar-publisher.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -20,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run:
-    if: github.event_name == 'workflow_dispatch' || vars.EW_AUTO_ENABLED == 'true'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || vars.EW_AUTO_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -41,17 +44,17 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-noto-cjk
       - name: Produce or publish
         env:
-          EW_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          EW_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode || 'preview' }}
           EW_SCHEDULED: ${{ github.event_name == 'schedule' }}
-          EW_META_TOKEN: ${{ secrets.EW_META_TOKEN }}
-          EW_ADMIN_KEY: ${{ secrets.EW_ADMIN_KEY }}
+          EW_META_TOKEN: ${{ (github.event_name == 'schedule' || inputs.mode == 'publish' || inputs.mode == 'check') && secrets.EW_META_TOKEN || '' }}
+          EW_ADMIN_KEY: ${{ (github.event_name == 'schedule' || inputs.mode == 'publish' || inputs.mode == 'check') && secrets.EW_ADMIN_KEY || '' }}
           EW_IG_ID: ${{ vars.EW_IG_ID }}
           EW_IG_USERNAME: ${{ vars.EW_IG_USERNAME }}
           EW_SEED_MEDIA_ID: ${{ vars.EW_SEED_MEDIA_ID }}
           EW_GRAPH_VERSION: ${{ vars.EW_GRAPH_VERSION }}
         run: node earthwar-automation/run.mjs
       - name: Save synthetic preview package
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'preview')
         uses: actions/upload-artifact@v4
         with:
           name: EARTH-WAR-preview
