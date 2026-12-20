@@ -43,6 +43,28 @@ async function findMarker(marker){
  if(matches.length>1)throw Error('Duplicate publication marker detected; stop for operator review');
  return matches.length?id(matches[0].id,'published media'):null
 }
+async function readReelCounts(graph,source){
+ const valid=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
+ let m;
+ try{m=await graph(source,{fields:'id,media_product_type,like_count,reposts_count,saved_count'});}
+ catch{m=await graph(source,{fields:'id,media_product_type,like_count'});}
+ if(m.id!==source||m.media_product_type!=='REELS')throw new Error('조회 대상이 이전 공식 릴스와 일치하지 않습니다.');
+ async function metric(field,name,label){
+  if(valid(m[field]))return m[field];
+  const response=await graph(source+'/insights',{metric:name});
+  const rows=Array.isArray(response?.data)?response.data.filter(x=>x.name===name&&x.period==='lifetime'):[];
+  if(rows.length===1){
+   const row=rows[0];
+   const values=Array.isArray(row.values)&&row.values.length===1?row.values[0].value:undefined;
+   const total=row.total_value?.value;
+   if(valid(values)&&valid(total)&&values!==total)throw new Error(label+' 통계값 불일치');
+   if(valid(values))return values;
+   if(valid(total))return total;
+  }
+  throw new Error(label+' 수치가 게시물 필드와 Insights API 모두에서 제공되지 않았습니다. 0으로 대체하지 않습니다.');
+ }
+ return {likes:await metric('like_count','likes','좋아요'),reposts:await metric('reposts_count','reposts','리포스트'),saves:await metric('saved_count','saved','저장')};
+}
 async function metrics(state){
  let acct=await graph(IG,{fields:'id,username,followers_count'});
  if(String(acct.id)!==IG||String(acct.username).toLowerCase()!==USER)throw Error('Wrong Instagram account; expected '+USER);
@@ -52,9 +74,7 @@ async function metrics(state){
  if(!source){let matches=list.filter(m=>m.media_product_type==='REELS'&&String(m.caption||'').split('\n')[0].trim()===desired);if(matches.length===1)source=matches[0].id;else if(process.env.EW_SEED_MEDIA_ID)source=process.env.EW_SEED_MEDIA_ID;else throw Error('Set EW_SEED_MEDIA_ID to the exact previous EARTH WAR reel (not a shortcode). No unique previous reel was found.');}
  id(source,'previous reel');
  if(!list.some(m=>m.id===source&&m.media_product_type==='REELS'))throw Error('Previous reel is not an owned Instagram Reel');
- let m=await graph(source,{fields:'id,like_count,reposts_count,saved_count,media_product_type'});
- if(m.id!==source||m.media_product_type!=='REELS')throw Error('Invalid source media');
- return {likes:number(m.like_count,'likes'),reposts:number(m.reposts_count,'reposts'),saves:number(m.saved_count,'saves'),followers:f,source_media_id:source}
+ return {...await readReelCounts(graph,source),followers:f,source_media_id:source}
 }
 function studioHTML(){
  let html=execFileSync('git',['show',PIN+':earth-war/index.html'],{encoding:'utf8',maxBuffer:4*1024*1024});
