@@ -353,4 +353,31 @@ function acceptLinesV7(m){return voteListV7(m).filter(v=>v.yes).map(v=>v.name+' 
     fs.writeFileSync(file,page);console.log('V1.8 UI SELFTEST PASS: exact ballot payload, stale request resync, duplicate client guard, updated help');
   }
 
+  // V1.9: synchronized three-second reveal after the last independent vote.
+  let v9=fs.readFileSync(server,'utf8');
+  if(!v9.includes('function finishJudgmentV9(')){
+    v9=replaceRequired(v9,"if(msg.votes.length<r.players.length-1)return;\n msg.verdict=", "if(msg.votes.length<r.players.length-1)return;\n r.deadline=Math.min(r.deadline,Date.now()+3000);\n if(r.deadline<=Date.now())finishJudgmentV9(r);\n}\nfunction finishJudgmentV9(r){\n const msg=r.pending;if(r.phase!=='judge'||!msg||msg.votes.length!==r.players.length-1)return;\n msg.verdict=");
+    v9=replaceRequired(v9,"const pending=r.pending;for(const seat of eligibleJudgesV7(r)){","const pending=r.pending;if(pending.votes.length===r.players.length-1){if(now>=r.deadline)finishJudgmentV9(r);}else for(const seat of eligibleJudgesV7(r)){");
+    v9=replaceRequired(v9,"const voters=r.players.filter(x=>x!==p),before=p.score;","const voters=r.players.filter(x=>x!==p),before=p.score;let originalDeadline=r.deadline;");
+    v9=replaceRequired(v9,"const yes=j!==1&&(j!==2||i%2===0);\n        action({...ballot,yes},voters[i].id);","const yes=j!==1&&(j!==2||i%2===0);\n        if(i===voters.length-1&&round===3){r.deadline=Date.now()+1500;originalDeadline=r.deadline;}\n        const voteAt=Date.now();action({...ballot,yes},voters[i].id);\n        if(i===voters.length-1){assert(r.phase==='judge'&&r.pending===message,'show final reactions before next turn');assert(r.deadline<=Math.min(originalDeadline,voteAt+3050)&&r.deadline>voteAt,'shortened countdown');if(round===3)assert(r.deadline===originalDeadline,'never extend a countdown below 3 seconds');else assert(r.deadline>=voteAt+2950,'full three-second reveal');assert(view(r,voters[i].id).deadline===r.deadline,'shared deadline');reject(()=>action({...ballot,yes:!yes},voters[i].id),'duplicate after all votes');}");
+    v9=replaceRequired(v9,"if(i<voters.length-1){assert(r.phase==='judge'","if(i<voters.length-1){assert(r.deadline===originalDeadline,'partial vote keeps original deadline');assert(r.phase==='judge'");
+    v9=replaceRequired(v9,"    assert(r.pending!==message,'all votes complete');","    if(r.pending===message){const finishAt=r.deadline;tick(r);assert(r.pending===message&&r.deadline===finishAt,'no premature turn change');r.deadline=0;tick(r);}\n    assert(r.pending!==message,'all votes complete');");
+    v9=replaceRequired(v9,"else if(r.phase==='judge'){if(next(r).bot){r.botAt=0;tick(r)}else action({type:'judge',yes:true,round:r.round,turn:r.turn},t)}","else if(r.phase==='judge'){if(r.pending.votes.length===r.players.length-1){r.deadline=0;tick(r)}else if(next(r).bot){r.botAt=0;tick(r)}else action({type:'judge',yes:true,round:r.round,turn:r.turn},t)}");
+    v9=replaceRequired(v9,"V1.7 ALL-PARTICIPANT VOTING SELFTEST PASS:","V1.7 ALL-PARTICIPANT VOTING / V1.9 THREE-SECOND REVEAL SELFTEST PASS:");
+    v9=replaceRequired(v9,"res.setHeader('X-Game-Version','1.8')","res.setHeader('X-Game-Version','1.9')");
+    fs.writeFileSync(server,v9);
+  }
+  page=fs.readFileSync(file,'utf8');
+  if(!page.includes('function judgeWaitV9(')){
+    page=replaceRequired(page,"s.phase==='judge'?(s.turn===s.me?'다른 참가자의 판정을 기다리는 중… ':'판정 완료 · 다른 참가자를 기다리는 중… ')+voteProgressV7(s)","s.phase==='judge'?judgeWaitV9(s)");
+    page=replaceRequired(page,"function voteProgressV7(s){","function judgeWaitV9(s){const count=voteListV7(s.history.at(-1)||{}).length;return (count===s.players.length-1?'전원 판정 완료 · 잠시 후 다음 차례로 이동해요. ':s.turn===s.me?'다른 참가자의 판정을 기다리는 중… ':'판정 완료 · 다른 참가자를 기다리는 중… ')+voteProgressV7(s);}\nfunction voteProgressV7(s){");
+    page=replaceRequired(page," · 30초 후 자동 납득 · V1.8"," · 30초 후 자동 납득 · V1.9");
+    const script=page.match(/<script>([\s\S]*?)<\/script>/)[1],vm=require('node:vm');new vm.Script(script,{filename:'index.html'});
+    const helpers=script.slice(script.indexOf('function voteListV7('),script.indexOf('function conversationMessageV5('));
+    const tc=vm.createContext({s:{phase:'judge',turn:0,me:1,players:[{},{},{},{}],history:[{votes:[{player:1,yes:true},{player:2,yes:false},{player:3,yes:true}]}]}});
+    const label=vm.runInContext(helpers+";judgeWaitV9(s)",tc);
+    if(!label.includes('전원 판정 완료')||!label.includes('3 / 3명 판정 완료')||vm.runInContext("canJudgeV7(s)",tc)!==false)throw Error('V1.9 completed UI failed');
+    fs.writeFileSync(file,page);console.log('V1.9 UI SELFTEST PASS: all votes complete, reveal state, client syntax');
+  }
+
 }
