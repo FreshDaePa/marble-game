@@ -117,8 +117,8 @@ async function renderJob(job){
  await fs.rm(frames,{recursive:true,force:true});await fs.rm(path.join(OUT,'audio.wav'),{force:true});console.log('Quality verified',qc);
  return {file,cover,caption}
 }
-async function uploadCover(file){
- const result=await json(BASE+'/functions/v1/earthwar-cover',{method:'POST',headers:{apikey:ANON,'x-ew-admin':ADMIN,'Content-Type':'image/jpeg'},body:await fs.readFile(file)},'Cover upload');
+async function uploadCover(file,job){
+ const result=await json(BASE+'/functions/v1/earthwar-cover',{method:'POST',headers:{apikey:ANON,'x-ew-admin':ADMIN,'x-ew-job-id':job.job_id,'Content-Type':'image/jpeg'},body:await fs.readFile(file)},'Cover upload');
  const u=new URL(result.url);if(u.origin!==BASE||!u.pathname.includes('/earthwar-auto-covers/'))throw Error('Invalid signed cover URL');return u.href
 }
 async function uploadVideo(container,uri,file){
@@ -149,7 +149,7 @@ async function main(){
   console.log('Account, admin access and current media access verified. No writes.');return
  }
  if(w.status!=='active'){console.log('Season ended; no publication');return}
- const keys={season:w.season,day:w.day};
+ const keys={season:w.season,day:w.day,...(job?{job_id:job.job_id}:{})};
  if(job?.stage==='committed'){console.log('Already committed');return}
  if(job?.stage==='posted'){await rpc('finish',keys);console.log('Recovered database settlement');return}
  if(job?.stage==='publishing'){
@@ -161,12 +161,12 @@ async function main(){
   let now=koreanClock();if(process.env.EW_SCHEDULED==='true'&&now.minutes>=18*60&&now.minutes<19*60+50){await sleep(Math.max(0,new Date(now.date+'T19:50:00+09:00').getTime()-Date.now()));now=koreanClock()}if(now.minutes<18*60||now.minutes>=21*60)throw Error('New daily job must be reserved 18:00–21:00 KST');
   if(w.rounds?.some(r=>r.vote_close_date===now.date)){console.log('Today already settled');return}
   // The exact source is validated against this account and never counted twice.
-  const m=await metrics(state);job=await rpc('reserve',{...keys,...m});
+  const m=await metrics(state);job=await rpc('reserve',{...keys,...m});keys.job_id=job.job_id;
  }
  if(job.close_date!==koreanClock().date)throw Error('Previous-day unpublished job retained for operator review; no stale automatic publication');
  if(job.stage==='reserved'){
   let pack=await renderJob(job);
-  let cover=await uploadCover(pack.cover);
+  let cover=await uploadCover(pack.cover,job);
   let container=await graph(IG+'/media',{media_type:'REELS',upload_type:'resumable',caption:pack.caption,cover_url:cover,share_to_feed:'true'},'POST');
   let cid=id(container.id,'container ID');await uploadVideo(cid,container.uri,pack.file);
   job=await rpc('container',{...keys,container_id:cid})
