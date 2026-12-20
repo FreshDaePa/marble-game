@@ -242,4 +242,90 @@ function conversationMessageV5(s,m){
     fs.writeFileSync(file,page);console.log('V1.6 UI SELFTEST PASS: accepted judge name, rejected chat bubble, pending state, free speech, client syntax');
   }
 
+  // V1.7: every non-speaking participant has exactly one independent vote.
+  let v7=fs.readFileSync(server,'utf8');
+  if(!v7.includes('function eligibleJudgesV7(')){
+    v7=replaceRequired(v7,"invalid:!valid,rejected:false","invalid:!valid,rejected:false,votes:[]");
+    const oldJudge="function judge(r,yes){const msg=r.pending;msg.rejected=!yes;msg.verdict=msg.invalid?'실패':yes?'납득':'실패';if(!yes&&!msg.invalid)active(r).score++;r.pending=null;";
+    const newJudge=String.raw`
+function eligibleJudgesV7(r){return r.players.map((p,i)=>i).filter(i=>i!==r.turn)}
+function judge(r,yes,seat,auto=false){
+ const msg=r.pending;if(r.phase!=='judge'||!msg||!eligibleJudgesV7(r).includes(seat))throw Error('발언자는 자기 발언을 판정할 수 없어요.');
+ if(msg.votes.some(v=>v.player===seat))throw Error('이미 판정했어요.');
+ const p=r.players[seat];msg.votes.push({player:seat,name:p.name,color:colors[seat],yes:!!yes,auto:!!auto});
+ msg.rejected=msg.votes.some(v=>!v.yes);
+ if(msg.votes.length<r.players.length-1)return;
+ msg.verdict=msg.invalid||msg.rejected?'실패':'납득';
+ if(msg.rejected&&!msg.invalid)active(r).score++;
+ r.pending=null;`;
+    v7=replaceRequired(v7,oldJudge,newJudge);
+    v7=replaceRequired(v7,"if(next(r).bot&&now>=r.botAt){judge(r,!r.pending.invalid)}else if(now>=r.deadline)judge(r,true)","const pending=r.pending;for(const seat of eligibleJudgesV7(r)){if(r.pending!==pending)break;if(!pending.votes.some(v=>v.player===seat)){if(r.players[seat].bot&&now>=r.botAt)judge(r,!pending.invalid,seat);else if(now>=r.deadline)judge(r,true,seat,true);}}");
+    v7=replaceRequired(v7,"case 'judge':if(r.phase!=='judge'||next(r)!==p)throw Error('판정 차례가 아니에요.');judge(r,!!a.yes);break;","case 'judge':if(r.phase!=='judge'||active(r)===p||a.round!==r.round||a.turn!==r.turn)throw Error('현재 판정할 수 있는 발언이 없어요.');if(typeof a.yes!=='boolean')throw Error('판정 버튼을 선택해주세요.');judge(r,a.yes,r.players.indexOf(p));break;");
+    const testStart=v7.indexOf("    assert(r.phase==='judge','judge');reject(");
+    const testEnd=v7.indexOf("\n   }\n   if(round<5)",testStart);
+    if(testStart<0||testEnd<0)throw Error('V1.7 server test integration missing');
+    const votesTest=String.raw`
+    assert(r.phase==='judge','judge');
+    const message=r.pending,ballot={type:'judge',round:r.round,turn:r.turn};
+    const voters=r.players.filter(x=>x!==p),before=p.score;
+    reject(()=>action({...ballot,yes:true},p.id),'speaker cannot vote');
+    reject(()=>action({...ballot,turn:(r.turn+1)%n,yes:true},voters[0].id),'stale ballot');
+    if(round===2&&j===0){
+      if(n>2){action({...ballot,yes:false},voters[0].id);assert(r.phase==='judge'&&message.votes.length===1,'partial before timeout')}
+      r.deadline=0;tick(r);assert(message.votes.length===n-1&&message.votes.filter(v=>v.auto).length===(n>2?n-2:n-1),'auto accept unvoted only');
+      assert(message.votes.filter(v=>v.auto).every(v=>v.yes),'timeout acceptance');
+    }else{
+      for(let i=0;i<voters.length;i++){
+        const yes=j!==1&&(j!==2||i%2===0);
+        action({...ballot,yes},voters[i].id);
+        assert(message.votes.length===i+1,'one independent vote per other player');
+        if(i<voters.length-1){assert(r.phase==='judge'&&r.pending===message&&r.turn===ballot.turn,'wait for all voters');reject(()=>action({...ballot,yes:!yes},voters[i].id),'duplicate ballot');assert(view(r,voters[i].id).history.at(-1).votes.length===i+1,'vote visible');}
+      }
+    }
+    assert(r.pending!==message,'all votes complete');
+    assert(new Set(message.votes.map(v=>v.player)).size===n-1&&!message.votes.some(v=>v.player===message.player),'all non-speakers only');
+    assert(message.rejected===message.votes.some(v=>!v.yes),'rejection recorded independently');
+    assert(p.score-before===Number(!message.invalid&&message.rejected),'at most one failure per utterance');`;
+    v7=v7.slice(0,testStart)+votesTest+v7.slice(testEnd);
+    v7=replaceRequired(v7,"else action({type:'judge',yes:true},t)","else action({type:'judge',yes:true,round:r.round,turn:r.turn},t)");
+    v7=replaceRequired(v7,"V1.5 HUMAN JUDGMENT SELFTEST PASS:","V1.7 ALL-PARTICIPANT VOTING SELFTEST PASS:");
+    fs.writeFileSync(server,v7);
+  }
+  page=fs.readFileSync(file,'utf8');
+  if(!page.includes('function canJudgeV7(')){
+    page=replaceRequired(page,"s.history?.at(-1)?.verdict,s.discard","s.history?.at(-1)?.verdict,s.history?.at(-1)?.votes?.length,s.discard");
+    page=replaceRequired(page,"judger=(s.turn+1)%s.players.length===s.me","judger=canJudgeV7(s)");
+    page=replaceRequired(page,"await api('judge',{yes:d==='yes'})","await api('judge',{yes:d==='yes',round:state.round,turn:state.turn})");
+    page=replaceRequired(page,"<h3>대화가 자연스럽게 이어졌나요? <span>30초 후 자동 납득</span></h3>","<h3>대화가 자연스럽게 이어졌나요?</h3><div class=\"vote-progress\">'+voteProgressV7(s)+' · 30초 후 자동 납득</div>");
+    page=replaceRequired(page,"s.phase==='judge'?'상대의 판정을 기다리는 중…'","s.phase==='judge'?(s.turn===s.me?'다른 참가자의 판정을 기다리는 중… ':'판정 완료 · 다른 참가자를 기다리는 중… ')+voteProgressV7(s)");
+    page=replaceRequired(page,"</style>",".vote-progress{text-align:center;color:#617188;font-size:12px;line-height:1.4}.accepted-v6{overflow-wrap:anywhere}\n</style>");
+    const helperV7=String.raw`
+function voteListV7(m){
+ if(Array.isArray(m.votes))return m.votes;
+ if(m.rejected||m.verdict==='납득')return [{name:m.judge,player:m.judgePlayer,yes:!m.rejected,color:m.judgeColor,auto:false}];
+ return [];
+}
+function canJudgeV7(s){return s.phase==='judge'&&s.me>=0&&s.me!==s.turn&&!voteListV7(s.history.at(-1)||{}).some(v=>v.player===s.me);}
+function voteProgressV7(s){return voteListV7(s.history.at(-1)||{}).length+' / '+(s.players.length-1)+'명 판정 완료';}
+function acceptLinesV7(m){return voteListV7(m).filter(v=>v.yes).map(v=>v.name+' · '+(v.auto?'자동 납득':'납득'));}
+`;
+    page=replaceRequired(page,"function conversationMessageV5(s,m){",helperV7+"\nfunction conversationMessageV5(s,m){");
+    page=replaceRequired(page,"function bubble(name,seat,bg,body,tags,reaction=false,acceptedBy=''){","function bubble(name,seat,bg,body,tags,reaction=false,acceptedBy=[]){");
+    page=replaceRequired(page,"(acceptedBy?'<div class=\"accepted-v6\">'+esc(acceptedBy)+' · 납득</div>':'')","acceptedBy.map(label=>'<div class=\"accepted-v6\">'+esc(label)+'</div>').join('')");
+    page=replaceRequired(page,"return bubble(m.name,m.player,color,m.text,m.cards||[],false,!m.rejected&&m.verdict==='납득'?m.judge:'')+(m.rejected?bubble(m.judge,j,jc,REJECT_V5,[],true):'');","return bubble(m.name,m.player,color,m.text,m.cards||[],false,acceptLinesV7(m))+voteListV7(m).filter(v=>!v.yes).map(v=>bubble(v.name,v.player??j,v.color||s.players[v.player]?.color||jc,REJECT_V5,[],true)).join('');");
+    page=replaceRequired(page,"function chatBubble(name,body,seat,bg,tags,reaction=false,acceptedBy=''){","function chatBubble(name,body,seat,bg,tags,reaction=false,acceptedBy=[]){");
+    page=replaceRequired(page,"if(acceptedBy){lines.push({text:acceptedBy+' · 납득',x:nameX,y,size:21,bold:false,color:'#706b62',align:mine?'right':'left'});y+=32}","for(const label of acceptedBy){lines.push({text:label,x:nameX,y,size:21,bold:false,color:'#706b62',align:mine?'right':'left'});y+=32}");
+    page=replaceRequired(page,"chatBubble(m.name,m.text,m.player,m.speakerColor||s.players[m.player]?.color||'#dceafb',m.cards||[],false,!m.rejected&&m.verdict==='납득'?m.judge:'');if(m.rejected)chatBubble(m.judge,REJECT_V5,j,m.judgeColor||s.players[j]?.color||'#dceafb',[],true)","chatBubble(m.name,m.text,m.player,m.speakerColor||s.players[m.player]?.color||'#dceafb',m.cards||[],false,acceptLinesV7(m));for(const v of voteListV7(m).filter(v=>!v.yes))chatBubble(v.name,REJECT_V5,v.player??j,v.color||s.players[v.player]?.color||'#dceafb',[],true)");
+    const script=page.match(/<script>([\s\S]*?)<\/script>/)[1];const vm=require('node:vm');new vm.Script(script,{filename:'index.html'});
+    const chat=script.slice(script.indexOf('const REJECT_V5='),script.indexOf('let resultBlobV3='));
+    const test=vm.createContext({esc:v=>String(v??''),s:{phase:'judge',turn:0,me:1,players:[{color:'#d5f2eb'},{color:'#dceafb'},{color:'#f9e5cc'},{color:'#e9dff8'}],history:[{name:'A',player:0,text:'걸어서 왔어',cards:['걷다'],votes:[{name:'B',player:1,yes:true},{name:'C',player:2,yes:false}]}]}});
+    const output=vm.runInContext(chat+";conversationMessageV5(s,s.history[0])",test);
+    if(!output.includes('B · 납득')||!output.includes('C')||!output.includes('너 지금 무슨말을 하는거야?')||output.includes('실패'))throw Error('V1.7 mixed vote chat failed');
+    if(vm.runInContext("canJudgeV7(s)",test)!==false||vm.runInContext("s.me=0;canJudgeV7(s)",test)!==false||vm.runInContext("s.me=3;canJudgeV7(s)",test)!==true)throw Error('V1.7 vote UI eligibility failed');
+    if(vm.runInContext("voteProgressV7(s)",test)!=='2 / 3명 판정 완료')throw Error('V1.7 vote progress failed');
+    const all=vm.runInContext("s.history[0].votes.push({name:'D',player:3,yes:true,auto:true});conversationMessageV5(s,s.history[0])",test);
+    if(!all.includes('D · 자동 납득')||!all.includes('B · 납득'))throw Error('V1.7 auto acceptance UI failed');
+    fs.writeFileSync(file,page);console.log('V1.7 UI SELFTEST PASS: mixed votes, all names, eligibility, progress, automatic acceptance');
+  }
+
 }
