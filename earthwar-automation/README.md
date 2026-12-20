@@ -17,6 +17,10 @@ This automation targets the existing @earthwar.kr account and the current Supaba
 6. After successful check and review of a preview, set repository variable EW_AUTO_ENABLED=true to opt into daily automation. GitHub schedule begins 19:45 KST, gathers data no earlier than 19:50 and posts no earlier than 20:00. Scheduled execution and Meta processing are not guaranteed to the minute.
 7. After each post, the database is settled only after Meta returns a media ID; future jobs use that posted ID. If no unique prior reel is found, specify EW_SEED_MEDIA_ID. The first battle counts the preceding teaser; the teaser can still be created and posted manually before starting the pipeline.
 
+## Direct Studio button (optional)
+For the authenticated Studio's Meta connection check and publish buttons, create a fine-grained GitHub personal access token restricted to this repository with Actions: Read and write permission. Register it in Supabase Edge Function Secrets as EW_GITHUB_DISPATCH_TOKEN. Do not use a broad classic token or put it into browser code. The server checks the administrator key before dispatching; without this secret, the buttons display a setup message. GitHub's own Run workflow remains available without the dispatch token.
+To recover a stale reserved or uploaded job, use the Studio's unpublished-job cancel button only after checking the status. The immutable job ID prevents an old worker from publishing after cancellation; jobs already entering publishing cannot be cancelled this way.
+
 ## Reliability / limitations
 - Fixed 22 seconds, 24 fps, 1080×1920, H.264/AAC. Headless deterministic renderer from historical pinned studio commit. No browser recording or device kept on.
 - The same rendering code makes bilingual caption, five tags and JPEG cover. The cover uses a private dedicated storage bucket with one-hour signed URL. Video uses the Meta resumable binary upload endpoint. Storage keys remain on the server.
