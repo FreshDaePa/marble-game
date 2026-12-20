@@ -1,0 +1,63 @@
+name: EARTH WAR Auto Publisher
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preview = sample render | check = read-only connection | publish = live publication"
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - check
+          - publish
+  schedule:
+    - cron: "45 10 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: earthwar-publisher
+  cancel-in-progress: false
+jobs:
+  run:
+    if: github.event_name == 'workflow_dispatch' || vars.EW_AUTO_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: earth-war-studio
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install renderer dependencies
+        run: |
+          npm install --prefix earthwar-automation --no-save --package-lock=false playwright@1.56.1
+          cd earthwar-automation
+          npx playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - name: Produce or publish
+        env:
+          EW_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          EW_SCHEDULED: ${{ github.event_name == 'schedule' }}
+          EW_META_TOKEN: ${{ secrets.EW_META_TOKEN }}
+          EW_ADMIN_KEY: ${{ secrets.EW_ADMIN_KEY }}
+          EW_IG_ID: ${{ vars.EW_IG_ID }}
+          EW_IG_USERNAME: ${{ vars.EW_IG_USERNAME }}
+          EW_SEED_MEDIA_ID: ${{ vars.EW_SEED_MEDIA_ID }}
+          EW_GRAPH_VERSION: ${{ vars.EW_GRAPH_VERSION }}
+        run: node earthwar-automation/run.mjs
+      - name: Save synthetic preview package
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EARTH-WAR-preview
+          path: |
+            earthwar-output/reel.mp4
+            earthwar-output/cover.jpg
+            earthwar-output/caption.txt
+            earthwar-output/quality.json
+          retention-days: 3
