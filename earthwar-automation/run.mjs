@@ -97,7 +97,7 @@ async function renderJob(job){
   const page=await browser.newPage({viewport:{width:1280,height:1000},deviceScaleFactor:1});
   // The original studio is self-contained. Keep its renderer isolated from production data.
   await page.route('**/*',r=>r.abort());await page.setContent(studioHTML(),{waitUntil:'load'});
-  await page.waitForFunction(()=>!!window.__ewAuto,{timeout:15000});
+  await page.waitForFunction(()=>!!window.__ewAuto,undefined,{timeout:15000});
   d=await page.evaluate(j=>window.__ewAuto.setup(j),job);
   if(d.hp!==job.snapshot.hp||d.season!==job.season||d.day!==job.day||d.event!==job.snapshot.event||d.likes!==job.likes||d.reposts!==job.reposts||d.saves!==job.saves)throw Error('Renderer data mismatch');
   let audio=await page.evaluate(()=>window.__ewAuto.audio());await fs.writeFile(path.join(OUT,'audio.wav'),Buffer.from(audio,'base64'));
@@ -158,11 +158,12 @@ async function main(){
   await rpc('posted',{...keys,media_id:found});await rpc('finish',keys);console.log('Reconciled published reel');return
  }
  if(!job){
-  const now=koreanClock();if(now.minutes<18*60||now.minutes>=21*60)throw Error('New daily job must be reserved 18:00–21:00 KST');
+  let now=koreanClock();if(process.env.EW_SCHEDULED==='true'&&now.minutes>=18*60&&now.minutes<19*60+50){await sleep(Math.max(0,new Date(now.date+'T19:50:00+09:00').getTime()-Date.now()));now=koreanClock()}if(now.minutes<18*60||now.minutes>=21*60)throw Error('New daily job must be reserved 18:00–21:00 KST');
   if(w.rounds?.some(r=>r.vote_close_date===now.date)){console.log('Today already settled');return}
   // The exact source is validated against this account and never counted twice.
   const m=await metrics(state);job=await rpc('reserve',{...keys,...m});
  }
+ if(job.close_date!==koreanClock().date)throw Error('Previous-day unpublished job retained for operator review; no stale automatic publication');
  if(job.stage==='reserved'){
   let pack=await renderJob(job);
   let cover=await uploadCover(pack.cover);
