@@ -48,8 +48,8 @@ async function metrics(state){
  if(String(acct.id)!==IG||String(acct.username).toLowerCase()!==USER)throw Error('Wrong Instagram account; expected '+USER);
  let f=number(acct.followers_count,'followers',2147483647),w=state.world;
  const desired=w.day===1?'EARTH WAR · S'+String(w.season).padStart(2,'0')+' / SEASON TEASER':'EARTH WAR · S'+String(w.season).padStart(2,'0')+' / DAY '+String(w.day-1).padStart(2,'0');
- let list=await ownedMedia(),source=state.previous_media_id||process.env.EW_SEED_MEDIA_ID;
- if(!source){let matches=list.filter(m=>m.media_product_type==='REELS'&&String(m.caption||'').split('\n')[0].trim()===desired);if(matches.length!==1)throw Error('Set EW_SEED_MEDIA_ID to the exact previous EARTH WAR reel (not a shortcode). No unique previous reel was found.');source=matches[0].id}
+ let list=await ownedMedia(),source=state.previous_media_id;
+ if(!source){let matches=list.filter(m=>m.media_product_type==='REELS'&&String(m.caption||'').split('\n')[0].trim()===desired);if(matches.length===1)source=matches[0].id;else if(process.env.EW_SEED_MEDIA_ID)source=process.env.EW_SEED_MEDIA_ID;else throw Error('Set EW_SEED_MEDIA_ID to the exact previous EARTH WAR reel (not a shortcode). No unique previous reel was found.');}
  id(source,'previous reel');
  if(!list.some(m=>m.id===source&&m.media_product_type==='REELS'))throw Error('Previous reel is not an owned Instagram Reel');
  let m=await graph(source,{fields:'id,like_count,reposts_count,saved_count,media_product_type'});
