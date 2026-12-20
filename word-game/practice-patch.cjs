@@ -328,4 +328,29 @@ function acceptLinesV7(m){return voteListV7(m).filter(v=>v.yes).map(v=>v.name+' 
     fs.writeFileSync(file,page);console.log('V1.7 UI SELFTEST PASS: mixed votes, all names, eligibility, progress, automatic acceptance');
   }
 
+  // V1.8: fail clearly for stale pages, prevent caching, resync rejected ballots.
+  let v8=fs.readFileSync(server,'utf8');
+  if(!v8.includes('V1.8 BALLOT COMPATIBILITY')){
+    v8=replaceRequired(v8,"case 'judge':if(r.phase!=='judge'||active(r)===p||a.round!==r.round||a.turn!==r.turn)throw Error('현재 판정할 수 있는 발언이 없어요.');","case 'judge':if(!Number.isInteger(a.round)||!Number.isInteger(a.turn))throw Error('이전 버전 화면이에요. 모든 참가자가 새로고침한 뒤 다시 판정해주세요.');if(r.phase!=='judge'||active(r)===p||a.round!==r.round||a.turn!==r.turn)throw Error('판정 대상이 바뀌었어요. 최신 화면에서 다시 확인해주세요.');");
+    v8=replaceRequired(v8,"reject(()=>action({...ballot,yes:true},p.id),'speaker cannot vote');","reject(()=>action({...ballot,yes:true},p.id),'speaker cannot vote');reject(()=>action({type:'judge',yes:true},voters[0].id),'old client missing ballot');assert(message.votes.length===0,'old client did not change votes');");
+    v8=replaceRequired(v8,"http.createServer(async(req,res)=>{","http.createServer(async(req,res)=>{\n// V1.8 BALLOT COMPATIBILITY: never retain an old HTML/API response across releases.\nres.setHeader('Cache-Control','no-store, no-cache, must-revalidate, max-age=0');res.setHeader('Pragma','no-cache');res.setHeader('Expires','0');res.setHeader('X-Game-Version','1.8');");
+    fs.writeFileSync(server,v8);
+  }
+  page=fs.readFileSync(file,'utf8');
+  if(!page.includes('function ballotRequestV8(')){
+    page=replaceRequired(page,"await api('judge',{yes:d==='yes',round:state.round,turn:state.turn})","const ballot=ballotRequestV8(state,d==='yes');if(!ballot){toast('이미 판정했거나 발언이 바뀌었어요.');return}b.disabled=true;try{await api('judge',ballot)}finally{if(b.isConnected)b.disabled=false}");
+    page=replaceRequired(page,"if(!res.ok)throw Error(j.error);","if(!res.ok){if(type==='judge'){try{const latest=await fetch('/api/state',{headers:{'x-player-token':token},cache:'no-store'});if(latest.ok)apply(await latest.json())}catch{} }throw Error(j.error);}");
+    page=replaceRequired(page,"function canJudgeV7(s){","function ballotRequestV8(s,yes){if(!canJudgeV7(s)||!Number.isInteger(s.round)||!Number.isInteger(s.turn))return null;return {yes:!!yes,round:s.round,turn:s.turn};}\nfunction canJudgeV7(s){");
+    page=replaceRequired(page,"다음 순서의 상대가 30초 안에 판정해요.","발언자를 제외한 모든 참가자가 30초 안에 각각 판정해요.");
+    page=replaceRequired(page,"빈칸 또는 카드 누락이면 실패 1점이에요.","빈 대사는 실패 1점이에요. 카드 사용 여부는 참가자가 직접 판정해요.");
+    page=replaceRequired(page,"<div class=\"vote-progress\">'+voteProgressV7(s)+' · 30초 후 자동 납득</div>","<div class=\"vote-progress\">'+voteProgressV7(s)+' · 30초 후 자동 납득 · V1.8</div>");
+    const script=page.match(/<script>([\s\S]*?)<\/script>/)[1],vm=require('node:vm');new vm.Script(script,{filename:'index.html'});
+    const helpers=script.slice(script.indexOf('function voteListV7('),script.indexOf('function conversationMessageV5('));
+    const tc=vm.createContext({s:{phase:'judge',round:1,turn:2,me:0,players:[{},{},{},{}],history:[{votes:[]}]}});
+    const ballot=vm.runInContext(helpers+";JSON.stringify(ballotRequestV8(s,false))",tc);
+    if(ballot!=='{"yes":false,"round":1,"turn":2}')throw Error('V1.8 ballot payload failed');
+    if(vm.runInContext("s.history[0].votes.push({player:0,yes:false});ballotRequestV8(s,true)",tc)!==null)throw Error('V1.8 duplicate client ballot failed');
+    fs.writeFileSync(file,page);console.log('V1.8 UI SELFTEST PASS: exact ballot payload, stale request resync, duplicate client guard, updated help');
+  }
+
 }
